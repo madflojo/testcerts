@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.5.2](https://github.com/madflojo/testcerts/compare/v1.5.1...v1.5.2) (2026-11-27)
+## [1.5.2](https://github.com/madflojo/testcerts/compare/v1.5.1...v1.5.2) (2026-11-29)
 
 
 ### Documentation
@@ -19,6 +19,11 @@
 
 * **testcerts:** cover GenerateCerts CA vs leaf output - Testing Hunter ([f4cf91b](https://github.com/madflojo/testcerts/commit/f4cf91b58f611335b2d7a4b8a69a3a29059fd16d))
 * **testcerts:** cover NewKeyPair default SANs - Testing Hunter ([1b621d2](https://github.com/madflojo/testcerts/commit/1b621d2efa8466f7d9e5f253c39738fdec0708b3))
+
+
+### Continuous Integration
+
+* standardize repository maintenance ([a5d5a61](https://github.com/madflojo/testcerts/commit/a5d5a61d98fd6756637f02abf3c09bff3302024b))
 
 ## [1.5.1](https://github.com/madflojo/testcerts/compare/v1.5.0...v1.5.1) (2026-09-27)
 
