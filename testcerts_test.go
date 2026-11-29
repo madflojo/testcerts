@@ -984,6 +984,7 @@ func ExampleNewCA() {
 
 func TestConfigureTLSConfigExistingConfig(t *testing.T) {
 	ca := NewCA()
+	clientCA := NewCA()
 	kp, err := ca.NewKeyPair()
 	if err != nil {
 		t.Fatalf("unexpected error generating keypair: %s", err)
@@ -991,6 +992,7 @@ func TestConfigureTLSConfigExistingConfig(t *testing.T) {
 
 	t.Run("Mutates and returns the provided config preserving settings", func(t *testing.T) {
 		base := ca.GenerateTLSConfig()
+		base.ClientCAs = clientCA.CertPool()
 		base.ServerName = "example.test"
 		base.MinVersion = tls.VersionTLS13
 		wantRoots, wantClients := base.RootCAs.Clone(), base.ClientCAs.Clone()
@@ -1048,10 +1050,16 @@ func TestConfigureTLSConfigExistingConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("could not populate TLS config: %s", err)
 		}
+		base.ClientCAs = clientCA.CertPool()
 		base.ServerName = "example.test"
 		base.MinVersion = tls.VersionTLS13
 		wantRoots, wantClients := base.RootCAs.Clone(), base.ClientCAs.Clone()
 		wantCertificate := kp.publicKey.Bytes
+		wantPrivateKey, err := x509.MarshalPKCS8PrivateKey(base.Certificates[0].PrivateKey)
+		if err != nil {
+			t.Fatalf("could not snapshot existing private key: %v", err)
+		}
+		wantLeaf := base.Certificates[0].Leaf
 
 		got, err := mismatched.ConfigureTLSConfig(base)
 		if err == nil {
@@ -1066,6 +1074,13 @@ func TestConfigureTLSConfigExistingConfig(t *testing.T) {
 		chain := base.Certificates[0].Certificate
 		if len(chain) != 1 || !bytes.Equal(chain[0], wantCertificate) {
 			t.Error("expected the original certificate to remain unchanged")
+		}
+		gotPrivateKey, keyErr := x509.MarshalPKCS8PrivateKey(base.Certificates[0].PrivateKey)
+		if keyErr != nil || !bytes.Equal(gotPrivateKey, wantPrivateKey) {
+			t.Errorf("expected the original private key to remain unchanged: %v", keyErr)
+		}
+		if base.Certificates[0].Leaf != wantLeaf {
+			t.Error("expected the original parsed certificate to remain unchanged")
 		}
 		if !wantRoots.Equal(base.RootCAs) || !wantClients.Equal(base.ClientCAs) {
 			t.Error("expected root and client CA trust anchors to remain unchanged")
