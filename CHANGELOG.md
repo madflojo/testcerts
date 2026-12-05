@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.5.2](https://github.com/madflojo/testcerts/compare/v1.5.1...v1.5.2) (2026-12-05)
+
+
+### Documentation
+
+* **testcerts:** document GenerateCerts CA vs leaf output - Documentation Hunter ([e8da3c9](https://github.com/madflojo/testcerts/commit/e8da3c9ef9223ee61df44147e50cb26fc500fea4))
+* **testcerts:** document KeyPairConfig defaults and errors - Documentation Hunter ([b161673](https://github.com/madflojo/testcerts/commit/b161673d0be72c6f5300ad1371da2fd404381490))
+* **testcerts:** document NewKeyPair default SANs - Documentation Hunter ([df0061e](https://github.com/madflojo/testcerts/commit/df0061e71e6054494ec01b7d175bd7f131cc4d2f))
+
+
+### Code Refactoring
+
+* **testcerts:** correct stale key generation error messages - Maintainability Hunter ([803bbae](https://github.com/madflojo/testcerts/commit/803bbae63a58d3ac8546cdddf3d91bf75a6693fd))
+
+
+### Tests
+
+* simplify certificate cases and verify outputs ([#56](https://github.com/madflojo/testcerts/issues/56)) ([f968cb9](https://github.com/madflojo/testcerts/commit/f968cb9dd4270826e24a005f76f07c7628b26403))
+* simplify TLS integration setup with httptest ([#57](https://github.com/madflojo/testcerts/issues/57)) ([86fa55f](https://github.com/madflojo/testcerts/commit/86fa55fdbfddb4cde1326fee4fbebb82b0d72fec))
+* **testcerts:** cover ConfigureTLSConfig with existing config - Testing Hunter ([#45](https://github.com/madflojo/testcerts/issues/45)) ([f8ab069](https://github.com/madflojo/testcerts/commit/f8ab069900c3180d2b7552c2c8269c3d166de49c))
+* **testcerts:** cover GenerateCerts CA vs leaf output - Testing Hunter ([3eb41c2](https://github.com/madflojo/testcerts/commit/3eb41c2c9631f61190390a018ca44bd83e7da5d1))
+* **testcerts:** cover GenerateCerts CA vs leaf output - Testing Hunter ([f4cf91b](https://github.com/madflojo/testcerts/commit/f4cf91b58f611335b2d7a4b8a69a3a29059fd16d))
+* **testcerts:** cover NewKeyPair default SANs - Testing Hunter ([1b621d2](https://github.com/madflojo/testcerts/commit/1b621d2efa8466f7d9e5f253c39738fdec0708b3))
+* tidy temporary resources and bound TLS requests ([1393241](https://github.com/madflojo/testcerts/commit/13932410d54c1193092436cea61fec322bd9ea0a))
+
+
+### Continuous Integration
+
+* **dependabot:** check for updates daily ([985bc23](https://github.com/madflojo/testcerts/commit/985bc23fd26535856df1eed9e7010263a32a9686))
+* **deps:** bump actions/checkout from 4 to 7 ([a44a39a](https://github.com/madflojo/testcerts/commit/a44a39a21742991032f56e300dd88613d98be951))
+* **deps:** bump actions/setup-go from 5 to 7 ([703d9c1](https://github.com/madflojo/testcerts/commit/703d9c1aab21867d52f7ef3418868dacadf6317a))
+* **deps:** bump golangci/golangci-lint-action from 8 to 9 ([d6e4a1a](https://github.com/madflojo/testcerts/commit/d6e4a1aafa97433db3d90448d31c91a8cc8e5814))
+* standardize repository maintenance ([a5d5a61](https://github.com/madflojo/testcerts/commit/a5d5a61d98fd6756637f02abf3c09bff3302024b))
+
 ## [1.5.1](https://github.com/madflojo/testcerts/compare/v1.5.0...v1.5.1) (2026-09-27)
 
 
