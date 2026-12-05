@@ -11,9 +11,9 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
@@ -218,37 +218,17 @@ func TestNewKeyPairSANs(t *testing.T) {
 	})
 }
 
-type FullFlowTestCase struct {
-	name      string
-	domains   []string
-	kpCfg     KeyPairConfig
-	kpErr     error
-	clientErr error
-}
-
 func TestFullFlow(t *testing.T) {
-
-	tc := []FullFlowTestCase{
+	for _, c := range []struct {
+		name    string
+		domains []string
+		kpCfg   KeyPairConfig
+	}{
+		{name: "Localhost Domain", domains: []string{"localhost"}},
+		{name: "Localhost IP", kpCfg: KeyPairConfig{IPAddresses: []string{"127.0.0.1"}}},
 		{
-			name:    "Localhost Domain",
-			domains: []string{"localhost"},
-			kpCfg:   KeyPairConfig{},
-			kpErr:   nil,
-		},
-		{
-			name: "Localhost IP",
-			kpCfg: KeyPairConfig{
-				IPAddresses: []string{"127.0.0.1"},
-			},
-			kpErr: nil,
-		},
-		{
-			name: "Localhost IP and Domain",
-			kpCfg: KeyPairConfig{
-				IPAddresses: []string{"127.0.0.1", "::1"},
-				Domains:     []string{"localhost"},
-			},
-			kpErr: nil,
+			name:  "Localhost IP and Domain",
+			kpCfg: KeyPairConfig{IPAddresses: []string{"127.0.0.1", "::1"}, Domains: []string{"localhost"}},
 		},
 		{
 			name: "Localhost IP, Domain, Serial Number, and Common Name",
@@ -258,171 +238,84 @@ func TestFullFlow(t *testing.T) {
 				SerialNumber: big.NewInt(123),
 				CommonName:   "Example Common Name",
 			},
-			kpErr: nil,
 		},
-		{
-			name: "Expired certificate",
-			kpCfg: KeyPairConfig{
-				IPAddresses: []string{"127.0.0.1"},
-				Expired:     true,
-			},
-			kpErr:     nil,
-			clientErr: errors.New("failed to verify certificate: x509: certificate has expired or is not yet valid"),
-		},
-	}
-
-	for _, c := range tc {
+		{name: "Expired certificate", kpCfg: KeyPairConfig{IPAddresses: []string{"127.0.0.1"}, Expired: true}},
+	} {
 		t.Run(c.name, func(t *testing.T) {
-			var err error
-			var cert, clientCert *KeyPair
-
-			// Generate CA
 			ca := NewCA()
-
-			// Generate Server Cert if Domains are provided
+			var cert *KeyPair
+			var err error
 			if len(c.domains) > 0 {
 				cert, err = ca.NewKeyPair(c.domains...)
-				if err != c.kpErr {
-					t.Fatalf("KeyPair Generation Failed expected %v got %v", c.kpErr, err)
-				}
-				if err != nil {
-					return
-				}
-			}
-
-			// Generate Server Cert with Config
-			if err = c.kpCfg.Validate(); err == nil {
+			} else {
 				cert, err = ca.NewKeyPairFromConfig(c.kpCfg)
-				if err != c.kpErr {
-					t.Fatalf("KeyPair Generation Failed expected %v got %v", c.kpErr, err)
-				}
-				if err != nil {
-					return
-				}
 			}
-
-			if cert == nil {
-				t.Fatalf("Test Conditions failure to generate server keypair - %s", err)
+			if err != nil {
+				t.Fatalf("generate server key pair: %v", err)
 			}
-
-			// Setup Server TLS Config
 			serverTLSConfig, err := cert.ConfigureTLSConfig(ca.GenerateTLSConfig())
 			if err != nil {
-				t.Fatalf("Error configuring server TLS - %s", err)
+				t.Fatalf("configure server TLS: %v", err)
 			}
-
-			// Require Valid Client Cert
 			serverTLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
 
-			// Generate Client Cert
-			clientCert, err = ca.NewKeyPair()
+			clientCert, err := ca.NewKeyPair()
 			if err != nil {
-				t.Fatalf("Error generating client keypair - %s", err)
+				t.Fatalf("generate client key pair: %v", err)
 			}
-
-			// Setup Client TLS Config
 			clientTLSConfig, err := clientCert.ConfigureTLSConfig(ca.GenerateTLSConfig())
 			if err != nil {
-				t.Fatalf("Error configuring client TLS - %s", err)
+				t.Fatalf("configure client TLS: %v", err)
 			}
 
-			// Setup HTTP Server
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatalf("Error creating listener - %s", err)
-			}
-			t.Cleanup(func() {
-				_ = listener.Close()
-			})
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+					t.Error("expected a verified client certificate")
+				}
+				if _, err := w.Write([]byte("Hello, World!")); err != nil {
+					t.Errorf("write response: %v", err)
+				}
+			}))
+			t.Cleanup(server.Close)
+			server.TLS = serverTLSConfig
+			server.StartTLS()
 
-			server := &http.Server{
-				Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					if _, writeErr := w.Write([]byte("Hello, World!")); writeErr != nil {
-						t.Errorf("Error writing response - %s", writeErr)
-					}
-				}),
-				TLSConfig: serverTLSConfig,
-			}
-			t.Cleanup(func() {
-				_ = server.Close()
-			})
-
-			// Write Certs to Temp Files
-			certFile, keyFile, err := cert.ToTempFile(t.TempDir())
-			if err != nil {
-				t.Fatalf("Error writing certs to temp files - %s", err)
-			}
-
-			serverErrCh := make(chan error, 1)
-			go func() {
-				// Start HTTP Listener
-				serverErrCh <- server.ServeTLS(listener, certFile.Name(), keyFile.Name())
-			}()
-
-			// Setup HTTP Client
-			baseTransport := &http.Transport{
-				TLSClientConfig: clientTLSConfig,
-			}
-			t.Cleanup(baseTransport.CloseIdleConnections)
-			baseTransport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			transport := &http.Transport{TLSClientConfig: clientTLSConfig}
+			t.Cleanup(transport.CloseIdleConnections)
+			// Dial the test listener while verifying each requested DNS or IP identity.
+			transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 				var d net.Dialer
-				return d.DialContext(ctx, network, listener.Addr().String())
+				return d.DialContext(ctx, network, server.Listener.Addr().String())
 			}
-			client := &http.Client{
-				Transport: baseTransport,
-				Timeout:   5 * time.Second,
-			}
+			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 
-			// Make an HTTPS request
-			var addr []string
-			addr = append(addr, c.domains...)
-			addr = append(addr, c.kpCfg.Domains...)
-			addr = append(addr, c.kpCfg.IPAddresses...)
-
-			for _, a := range addr {
-				t.Run("Client Request to "+a, func(t *testing.T) {
-					host := a
-					if strings.Contains(a, ":") {
-						host = "[" + a + "]"
+			var addresses []string
+			addresses = append(addresses, c.domains...)
+			addresses = append(addresses, c.kpCfg.Domains...)
+			addresses = append(addresses, c.kpCfg.IPAddresses...)
+			for _, address := range addresses {
+				t.Run("Client Request to "+address, func(t *testing.T) {
+					rsp, err := client.Get("https://" + net.JoinHostPort(address, "443"))
+					if rsp != nil {
+						t.Cleanup(func() { _ = rsp.Body.Close() })
 					}
-					req, reqErr := http.NewRequest(http.MethodGet, "https://"+host, nil)
-					if reqErr != nil {
-						t.Fatalf("could not create request: %v", reqErr)
-					}
-					rsp, err := client.Do(req)
-
-					if err != nil && c.clientErr == nil {
-						t.Fatalf("client returned unexpected error: %v", err)
-					}
-
-					if c.clientErr != nil {
-						if err == nil {
-							t.Fatalf("expected client error %v, got nil", c.clientErr)
-						}
-						if !strings.Contains(err.Error(), c.clientErr.Error()) {
-							t.Fatalf("client returned wrong error - expected substring %v got %v", c.clientErr, err)
+					if c.kpCfg.Expired {
+						var invalid x509.CertificateInvalidError
+						if !errors.As(err, &invalid) || invalid.Reason != x509.Expired {
+							t.Fatalf("expected certificate expiry error, got %v", err)
 						}
 						return
 					}
-
-					if rsp == nil {
-						t.Fatalf("client returned nil response without error")
+					if err != nil {
+						t.Fatalf("HTTPS request: %v", err)
 					}
-					t.Cleanup(func() {
-						_ = rsp.Body.Close()
-					})
-
+					if rsp == nil {
+						t.Fatal("client returned nil response without error")
+					}
 					if rsp.StatusCode != http.StatusOK {
-						t.Fatalf("unexpected response code - %d", rsp.StatusCode)
+						t.Fatalf("response status = %d, want %d", rsp.StatusCode, http.StatusOK)
 					}
 				})
-			}
-
-			if closeErr := server.Close(); closeErr != nil {
-				t.Errorf("error closing server: %v", closeErr)
-			}
-			if serveErr := <-serverErrCh; serveErr != nil && serveErr != http.ErrServerClosed {
-				t.Errorf("Listener returned error - %s", serveErr)
 			}
 		})
 	}
