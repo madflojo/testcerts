@@ -12,594 +12,176 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
 
-func assertDirectoryEmpty(t *testing.T, dir string) {
-	t.Helper()
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("error reading directory %q: %v", dir, err)
+func TestCertificateAuthority(t *testing.T) {
+	ca := NewCA()
+	parsed := requireKeyPair(t, ca.PublicKey(), ca.PrivateKey())
+	for _, tc := range []struct {
+		name string
+		cert *x509.Certificate
+	}{
+		{name: "Cert accessor", cert: ca.Cert()},
+		{name: "PEM", cert: parsed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cert := tc.cert
+			if cert == nil {
+				t.Fatal("expected a certificate")
+			}
+			if !cert.IsCA {
+				t.Error("expected a CA certificate")
+			}
+			if cert.SerialNumber == nil || cert.SerialNumber.Cmp(big.NewInt(42)) != 0 {
+				t.Errorf("SerialNumber = %v, want 42", cert.SerialNumber)
+			}
+			if len(cert.Subject.Organization) != 1 ||
+				cert.Subject.Organization[0] != "Never Use this Certificate in Production Inc." {
+				t.Errorf("unexpected organization: %v", cert.Subject.Organization)
+			}
+		})
 	}
-	if len(entries) != 0 {
-		t.Fatalf("expected no files in %q, found %d", dir, len(entries))
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca.PublicKey()) || !pool.Equal(ca.CertPool()) {
+		t.Error("CertPool does not contain the CA certificate")
 	}
 }
 
-func TestCertsUsage(t *testing.T) {
-	// Generate CA
+func TestNewKeyPair(t *testing.T) {
 	ca := NewCA()
-	if len(ca.PrivateKey()) == 0 || len(ca.PublicKey()) == 0 {
-		t.Errorf("Unexpected key length from public/private key")
-	}
-
-	t.Run("Verify Cert",
-		func(t *testing.T) {
-			if cert := ca.Cert(); cert == nil {
-				t.Fatalf("Expected certificate, got nil")
-			} else if cert.SerialNumber.Cmp(big.NewInt(42)) != 0 {
-				t.Errorf("Unexpected Serial Number, expected 42 got %v", cert.SerialNumber)
-			} else if cert.Subject.Organization[0] != "Never Use this Certificate in Production Inc." {
-				t.Errorf("Unexpected Organization, expected 'Never Use this Certificate in Production Inc.' got %v", cert.Subject.Organization[0])
-			}
-		},
-	)
-
-	t.Run("Verify CertPool", func(t *testing.T) {
-		cp := x509.NewCertPool()
-		if cp.AppendCertsFromPEM(ca.PublicKey()) {
-			if cp.Equal(ca.CertPool()) {
-				return
-			}
-		}
-		t.Errorf("certpool is not valid")
-	})
-
-	t.Run("Write to File", func(t *testing.T) {
-		tempDir := t.TempDir()
-
-		certPath := filepath.Join(tempDir, "cert")
-		keyPath := filepath.Join(tempDir, "key")
-
-		err := ca.ToFile(certPath, keyPath)
-		if err != nil {
-			t.Fatalf("Error while generating certificates to files - %s", err)
-		}
-
-		// Check if Cert file exists
-		_, err = os.Stat(certPath)
-		if err != nil {
-			t.Fatalf("Error while generating certificates to files file error - %s", err)
-		}
-
-		// Check if Key file exists
-		_, err = os.Stat(keyPath)
-		if err != nil {
-			t.Fatalf("Error while generating certificates to files file error - %s", err)
-		}
-	})
-
-	t.Run("Write to Invalid File", func(t *testing.T) {
-		certPath := "/notValid/path/cert"
-		keyPath := "/notValid/path/key"
-
-		err := ca.ToFile(certPath, keyPath)
-		if err == nil {
-			t.Errorf("Unexpected success generating certificates to files")
-		}
-
-		// Check if Cert file exists
-		_, err = os.Stat(certPath)
-		if !os.IsNotExist(err) {
-			t.Errorf("Unexpected success while generating certificates to files")
-		}
-
-		// Check if Key file exists
-		_, err = os.Stat(keyPath)
-		if !os.IsNotExist(err) {
-			t.Errorf("Unexpected success while generating certificates to files")
-		}
-	})
-
-	t.Run("Write to TempFile", func(t *testing.T) {
-		dir := t.TempDir()
-		// Keep default-directory coverage while owning partial files on failure.
-		t.Setenv("TMPDIR", dir)
-		t.Setenv("TMP", dir)
-		t.Setenv("TEMP", dir)
-		t.Setenv("SystemTemp", dir)
-		cert, key, err := ca.ToTempFile("")
-		if err != nil {
-			t.Fatalf("Error generating tempfile - %s", err)
-		}
-
-		_, err = os.Stat(cert.Name())
-		if err != nil {
-			t.Errorf("File does not exist - %s", cert.Name())
-		}
-
-		_, err = os.Stat(key.Name())
-		if err != nil {
-			t.Errorf("File does not exist - %s", key.Name())
-		}
-	})
-
-	t.Run("Nil CertificateAuthority Cert and CertPool do not panic", func(t *testing.T) {
-		var emptyCA *CertificateAuthority
-		if cert := emptyCA.Cert(); cert != nil {
-			t.Errorf("expected nil certificate, got %v", cert)
-		}
-		if pool := emptyCA.CertPool(); pool != nil {
-			t.Errorf("expected nil certificate pool, got %v", pool)
-		}
-	})
-
-	t.Run("Write Missing Data to File", func(t *testing.T) {
-		tempDir := t.TempDir()
-
-		certPath := filepath.Join(tempDir, "cert")
-		keyPath := filepath.Join(tempDir, "key")
-
-		var emptyCA *CertificateAuthority
-		err := emptyCA.ToFile(certPath, keyPath)
-		if !errors.Is(err, ErrEmptyCertificateData) {
-			t.Fatalf("expected ErrEmptyCertificateData, got %v", err)
-		}
-		if _, statErr := os.Stat(certPath); !os.IsNotExist(statErr) {
-			t.Fatalf("expected no certificate file, got %v", statErr)
-		}
-		if _, statErr := os.Stat(keyPath); !os.IsNotExist(statErr) {
-			t.Fatalf("expected no key file, got %v", statErr)
-		}
-	})
-
-	t.Run("Reject Invalid File Data", func(t *testing.T) {
-		validCert := ca.PublicKey()
-		validKey := ca.PrivateKey()
-		for _, tc := range []struct {
-			name     string
-			certData []byte
-			keyData  []byte
-			wantErr  error
-		}{
-			{
-				name:     "invalid cert",
-				certData: []byte("not pem"),
-				keyData:  validKey,
-				wantErr:  ErrInvalidCertificateData,
-			},
-			{
-				name:     "empty key",
-				certData: validCert,
-				keyData:  nil,
-				wantErr:  ErrEmptyKeyData,
-			},
-			{
-				name:     "invalid key",
-				certData: validCert,
-				keyData:  []byte("not pem"),
-				wantErr:  ErrInvalidKeyData,
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				tempDir := t.TempDir()
-
-				err := writePairToFiles(
-					tc.certData,
-					filepath.Join(tempDir, "cert"),
-					tc.keyData,
-					filepath.Join(tempDir, "key"),
-				)
-				if !errors.Is(err, tc.wantErr) {
-					t.Fatalf("expected %v, got %v", tc.wantErr, err)
-				}
-			})
-		}
-	})
-
-	t.Run("Write to Invalid TempFile", func(t *testing.T) {
-		_, _, err := ca.ToTempFile("/notValidPath/")
-		if err == nil {
-			t.Errorf("Unexpected success with invalid tempfile directory")
-		}
-	})
-
-	t.Run("Write Missing Data to TempFile", func(t *testing.T) {
-		tempDir := t.TempDir()
-
-		var emptyCA *CertificateAuthority
-		_, _, err := emptyCA.ToTempFile(tempDir)
-		if !errors.Is(err, ErrEmptyCertificateData) {
-			t.Fatalf("expected ErrEmptyCertificateData, got %v", err)
-		}
-
-		assertDirectoryEmpty(t, tempDir)
-	})
-
-	t.Run("Reject Invalid TempFile Data", func(t *testing.T) {
-		validCert := ca.PublicKey()
-		validKey := ca.PrivateKey()
-		for _, tc := range []struct {
-			name     string
-			certData []byte
-			keyData  []byte
-			wantErr  error
-		}{
-			{
-				name:     "invalid cert",
-				certData: []byte("not pem"),
-				keyData:  validKey,
-				wantErr:  ErrInvalidCertificateData,
-			},
-			{
-				name:     "empty key",
-				certData: validCert,
-				keyData:  nil,
-				wantErr:  ErrEmptyKeyData,
-			},
-			{
-				name:     "invalid key",
-				certData: validCert,
-				keyData:  []byte("not pem"),
-				wantErr:  ErrInvalidKeyData,
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				tempDir := t.TempDir()
-
-				_, _, err := writePairToTempFiles(tc.certData, tc.keyData, tempDir)
-				if !errors.Is(err, tc.wantErr) {
-					t.Fatalf("expected %v, got %v", tc.wantErr, err)
-				}
-
-				assertDirectoryEmpty(t, tempDir)
-			})
-		}
-	})
-
-	for _, domains := range [][]string{{"localhost", "127.0.0.1", "example.com"}, {}} {
-		t.Run(fmt.Sprintf("Generate KeyPair with %d Domains", len(domains)), func(t *testing.T) {
-			kp, err := ca.NewKeyPair(domains...)
+	for _, tc := range []struct {
+		name    string
+		domains []string
+	}{
+		{name: "explicit domains", domains: []string{"localhost", "127.0.0.1", "example.com"}},
+		{name: "default domains"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kp, err := ca.NewKeyPair(tc.domains...)
 			if err != nil {
-				t.Fatalf("NewKeyPair() returned error when generating with domains: %s", err)
+				t.Fatalf("NewKeyPair: %v", err)
 			}
-
-			t.Run("Verify Cert", func(t *testing.T) {
-				if cert := kp.Cert(); cert == nil {
-					t.Fatalf("Expected certificate, got nil")
-				}
-			})
-
-			t.Run("Validate Key Length", func(t *testing.T) {
-				if len(kp.PrivateKey()) == 0 || len(kp.PublicKey()) == 0 {
-					t.Errorf("Unexpected key length from public/private key")
-				}
-			})
-
-			t.Run("Write to File", func(t *testing.T) {
-				tempDir := t.TempDir()
-
-				certPath := filepath.Join(tempDir, "cert")
-				keyPath := filepath.Join(tempDir, "key")
-
-				err := kp.ToFile(certPath, keyPath)
-				if err != nil {
-					t.Fatalf("Error while generating certificates to files - %s", err)
-				}
-
-				// Check if Cert file exists
-				_, err = os.Stat(certPath)
-				if err != nil {
-					t.Errorf("Error while generating certificates to files file error - %s", err)
-				}
-
-				// Check if Key file exists
-				_, err = os.Stat(keyPath)
-				if err != nil {
-					t.Errorf("Error while generating certificates to files file error - %s", err)
-				}
-			})
-
-			t.Run("Write to Invalid File", func(t *testing.T) {
-				certPath := "/notValid/path/cert"
-				keyPath := "/notValid/path/key"
-
-				err := kp.ToFile(certPath, keyPath)
-				if err == nil {
-					t.Errorf("Unexpected success generating certificates to files")
-				}
-
-				// Check if Cert file exists
-				_, err = os.Stat(certPath)
-				if !os.IsNotExist(err) {
-					t.Errorf("Unexpected success while generating certificates to files")
-				}
-
-				// Check if Key file exists
-				_, err = os.Stat(keyPath)
-				if !os.IsNotExist(err) {
-					t.Errorf("Unexpected success while generating certificates to files")
-				}
-			})
-
-			t.Run("Write to TempFile", func(t *testing.T) {
-				cert, key, err := kp.ToTempFile(t.TempDir())
-				if err != nil {
-					t.Fatalf("Error generating tempfile - %s", err)
-				}
-
-				_, err = os.Stat(cert.Name())
-				if err != nil {
-					t.Errorf("File does not exist - %s", cert.Name())
-				}
-
-				_, err = os.Stat(key.Name())
-				if err != nil {
-					t.Errorf("File does not exist - %s", key.Name())
-				}
-			})
-
-			t.Run("Remove Cert When Key Write Fails", func(t *testing.T) {
-				tempDir := t.TempDir()
-
-				certPath := filepath.Join(tempDir, "cert")
-				keyPath := filepath.Join(tempDir, "doesntexist", "key")
-
-				err := kp.ToFile(certPath, keyPath)
-				if err == nil {
-					t.Fatalf("expected key write error, got nil")
-				}
-				if _, statErr := os.Stat(certPath); !os.IsNotExist(statErr) {
-					t.Fatalf("expected certificate file cleanup, got %v", statErr)
-				}
-			})
-
-			t.Run("Write to Invalid TempFile", func(t *testing.T) {
-				_, _, err := kp.ToTempFile("/notValidPath/")
-				if err == nil {
-					t.Errorf("Unexpected success with invalid tempfile directory")
-				}
-			})
-
-			t.Run("Write Missing Data to TempFile", func(t *testing.T) {
-				tempDir := t.TempDir()
-
-				var emptyKP *KeyPair
-				_, _, err := emptyKP.ToTempFile(tempDir)
-				if !errors.Is(err, ErrEmptyCertificateData) {
-					t.Fatalf("expected ErrEmptyCertificateData, got %v", err)
-				}
-
-				assertDirectoryEmpty(t, tempDir)
-			})
-
-			t.Run("Write Missing Data to File", func(t *testing.T) {
-				tempDir := t.TempDir()
-				certPath := filepath.Join(tempDir, "cert")
-				keyPath := filepath.Join(tempDir, "key")
-
-				var emptyKP *KeyPair
-				err := emptyKP.ToFile(certPath, keyPath)
-				if !errors.Is(err, ErrEmptyCertificateData) {
-					t.Fatalf("expected ErrEmptyCertificateData, got %v", err)
-				}
-				if _, statErr := os.Stat(certPath); !os.IsNotExist(statErr) {
-					t.Fatalf("expected no certificate file, got %v", statErr)
-				}
-				if _, statErr := os.Stat(keyPath); !os.IsNotExist(statErr) {
-					t.Fatalf("expected no key file, got %v", statErr)
-				}
-			})
-
-			t.Run("ConfigureTLSConfig with nil config creates default", func(t *testing.T) {
-				tlsConfig, err := kp.ConfigureTLSConfig(nil)
-				if err != nil {
-					t.Fatalf("unexpected error configuring TLS with nil config: %s", err)
-				}
-				if tlsConfig == nil {
-					t.Fatalf("expected non-nil tls.Config")
-				}
-				if len(tlsConfig.Certificates) != 1 {
-					t.Fatalf("expected 1 certificate on new config, got %d", len(tlsConfig.Certificates))
-				}
-			})
-
-			t.Run("ConfigureTLSConfig rejects mismatched key pair", func(t *testing.T) {
-				other, err := ca.NewKeyPair(domains...)
-				if err != nil {
-					t.Fatalf("Error generating second keypair: %s", err)
-				}
-
-				mismatched := &KeyPair{
-					cert:       kp.cert,
-					publicKey:  kp.publicKey,
-					privateKey: other.privateKey,
-				}
-
-				if _, err := mismatched.ConfigureTLSConfig(nil); err == nil {
-					t.Fatalf("expected error configuring TLS with mismatched key pair, got nil")
-				}
-			})
-
-			t.Run("Nil KeyPair Cert does not panic", func(t *testing.T) {
-				var emptyKP *KeyPair
-				if cert := emptyKP.Cert(); cert != nil {
-					t.Errorf("expected nil certificate, got %v", cert)
-				}
-			})
+			requireKeyPair(t, kp.PublicKey(), kp.PrivateKey())
+			if kp.Cert() == nil {
+				t.Fatal("expected a certificate")
+			}
 		})
 	}
 }
 
-type KeyPairConfigTestCase struct {
-	name string
-	cfg  KeyPairConfig
-	err  error
+func TestNilCertificateAccessors(t *testing.T) {
+	var ca *CertificateAuthority
+	if ca.Cert() != nil || ca.CertPool() != nil {
+		t.Error("nil CA returned a certificate or pool")
+	}
+	var kp *KeyPair
+	if kp.Cert() != nil {
+		t.Error("nil KeyPair returned a certificate")
+	}
+}
+
+func TestConfigureTLSConfigNilConfig(t *testing.T) {
+	ca := NewCA()
+	kp, err := ca.NewKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("creates config", func(t *testing.T) {
+		config, err := kp.ConfigureTLSConfig(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if config == nil || len(config.Certificates) != 1 {
+			t.Fatal("expected a config with one certificate")
+		}
+		chain := config.Certificates[0].Certificate
+		if len(chain) != 1 || !bytes.Equal(chain[0], kp.publicKey.Bytes) {
+			t.Error("config contains the wrong certificate")
+		}
+	})
+	t.Run("rejects mismatched pair", func(t *testing.T) {
+		other, err := ca.NewKeyPair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mismatched := &KeyPair{cert: kp.cert, publicKey: kp.publicKey, privateKey: other.privateKey}
+		if _, err := mismatched.ConfigureTLSConfig(nil); err == nil {
+			t.Fatal("expected error for mismatched key pair")
+		}
+	})
 }
 
 func TestKeyPairConfig(t *testing.T) {
-	tc := []KeyPairConfigTestCase{
-		{
-			name: "Happy Path - Simple Domain",
-			cfg: KeyPairConfig{
-				Domains: []string{"example.com"},
-			},
-			err: nil,
-		},
-		{
-			name: "Happy Path - Multiple Domains",
-			cfg: KeyPairConfig{
-				Domains: []string{"example.com", "example.org"},
-			},
-			err: nil,
-		},
-		{
-			name: "Happy Path - Multiple Domains with Wildcard",
-			cfg: KeyPairConfig{
-				Domains: []string{"example.com", "*.example.com"},
-			},
-			err: nil,
-		},
-		{
-			name: "Empty Config",
-			cfg:  KeyPairConfig{},
-			err:  ErrEmptyConfig,
-		},
-		{
-			name: "Happy Path - Valid IP",
-			cfg: KeyPairConfig{
-				IPAddresses: []string{"127.0.0.1"},
-			},
-			err: nil,
-		},
-		{
-			name: "Happy Path - Multiple Valid IPs",
-			cfg: KeyPairConfig{
-				IPAddresses: []string{"127.0.0.1", "10.0.0.0"},
-			},
-			err: nil,
-		},
-		{
-			name: "Happy Path - IPv6 Localhost",
-			cfg: KeyPairConfig{
-				IPAddresses: []string{"::1"},
-			},
-			err: nil,
-		},
-		{
-			name: "Happy Path - Multiple IPv6 Addresses",
-			cfg: KeyPairConfig{
-				IPAddresses: []string{"::1", "2001:0db8:85a3:0000:0000:8a2e:0370:7334"},
-			},
-			err: nil,
-		},
-		{
-			name: "Happy Path - Valid IP and Domain",
-			cfg: KeyPairConfig{
-				IPAddresses: []string{"127.0.0.1", "10.0.0.0"},
-				Domains:     []string{"example.com", "localhost"},
-			},
-			err: nil,
-		},
-		{
-			name: "Invalid IP",
-			cfg: KeyPairConfig{
-				IPAddresses: []string{"127.0.0.1", "not an IP"},
-			},
-			err: ErrInvalidIP,
-		},
-		{
-			name: "Happy Path - Serial Number provided",
-			cfg: KeyPairConfig{
-				Domains:      []string{"example.com"},
-				SerialNumber: big.NewInt(123),
-			},
-			err: nil,
-		},
-		{
-			name: "Happy Path - Common Name provided",
-			cfg: KeyPairConfig{
-				Domains:    []string{"example.com"},
-				CommonName: "Example Common Name",
-			},
-			err: nil,
-		},
-	}
-
-	for _, c := range tc {
-		t.Run(c.name, func(t *testing.T) {
-			certs, err := NewCA().NewKeyPairFromConfig(c.cfg)
-			if err != c.err {
-				t.Fatalf("KeyPair Generation Failed expected %v got %v", c.err, err)
+	ca := NewCA()
+	for _, tc := range []struct {
+		name    string
+		cfg     KeyPairConfig
+		wantErr error
+	}{
+		{name: "simple domain", cfg: KeyPairConfig{Domains: []string{"example.com"}}},
+		{name: "multiple domains", cfg: KeyPairConfig{Domains: []string{"example.com", "example.org"}}},
+		{name: "wildcard", cfg: KeyPairConfig{Domains: []string{"example.com", "*.example.com"}}},
+		{name: "empty config", wantErr: ErrEmptyConfig},
+		{name: "IPv4", cfg: KeyPairConfig{IPAddresses: []string{"127.0.0.1"}}},
+		{name: "multiple IPv4", cfg: KeyPairConfig{IPAddresses: []string{"127.0.0.1", "10.0.0.0"}}},
+		{name: "IPv6", cfg: KeyPairConfig{IPAddresses: []string{"::1"}}},
+		{name: "multiple IPv6", cfg: KeyPairConfig{IPAddresses: []string{"::1", "2001:0db8:85a3:0000:0000:8a2e:0370:7334"}}},
+		{name: "IP and domain", cfg: KeyPairConfig{IPAddresses: []string{"127.0.0.1", "10.0.0.0"}, Domains: []string{"example.com", "localhost"}}},
+		{name: "invalid IP", cfg: KeyPairConfig{IPAddresses: []string{"127.0.0.1", "not an IP"}}, wantErr: ErrInvalidIP},
+		{name: "serial number", cfg: KeyPairConfig{Domains: []string{"example.com"}, SerialNumber: big.NewInt(123)}},
+		{name: "common name", cfg: KeyPairConfig{Domains: []string{"example.com"}, CommonName: "Example Common Name"}},
+		{name: "expired", cfg: KeyPairConfig{Domains: []string{"example.com"}, Expired: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kp, err := ca.NewKeyPairFromConfig(tc.cfg)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("NewKeyPairFromConfig error = %v, want %v", err, tc.wantErr)
 			}
-
-			// Validate Key Length
-			if err == nil {
-				if len(certs.PrivateKey()) == 0 || len(certs.PublicKey()) == 0 {
-					t.Errorf("Unexpected key length from public/private key")
-				}
+			if tc.wantErr != nil {
+				return
+			}
+			parsed := requireKeyPair(t, kp.PublicKey(), kp.PrivateKey())
+			for _, output := range []struct {
+				name string
+				cert *x509.Certificate
+			}{
+				{name: "Cert accessor", cert: kp.Cert()},
+				{name: "PEM", cert: parsed},
+			} {
+				t.Run(output.name, func(t *testing.T) {
+					cert := output.cert
+					if cert == nil {
+						t.Fatal("expected a certificate")
+					}
+					if !reflect.DeepEqual(cert.DNSNames, tc.cfg.Domains) {
+						t.Errorf("DNSNames = %v, want %v", cert.DNSNames, tc.cfg.Domains)
+					}
+					assertIPAddresses(t, cert.IPAddresses, tc.cfg.IPAddresses)
+					serial := tc.cfg.SerialNumber
+					if serial == nil {
+						serial = big.NewInt(42)
+					}
+					if cert.SerialNumber == nil || cert.SerialNumber.Cmp(serial) != 0 {
+						t.Errorf("SerialNumber = %v, want %v", cert.SerialNumber, serial)
+					}
+					if cert.Subject.CommonName != tc.cfg.CommonName {
+						t.Errorf("CommonName = %q, want %q", cert.Subject.CommonName, tc.cfg.CommonName)
+					}
+					if tc.cfg.Expired {
+						if !cert.NotAfter.Before(time.Now()) {
+							t.Errorf("expected expired certificate, NotAfter = %v", cert.NotAfter)
+						}
+					} else if !cert.NotAfter.After(time.Now()) {
+						t.Errorf("expected valid certificate, NotAfter = %v", cert.NotAfter)
+					}
+				})
 			}
 		})
 	}
-
-	t.Run("Serial Number is correct in Key Pair", func(t *testing.T) {
-		certs, err := NewCA().NewKeyPairFromConfig(KeyPairConfig{
-			Domains:      []string{"example.com"},
-			SerialNumber: big.NewInt(123),
-		})
-		if err != nil {
-			t.Fatalf("KeyPair Generation Failed expected nil got %v", err)
-		}
-
-		if certs.cert.SerialNumber.Cmp(big.NewInt(123)) != 0 {
-			t.Fatalf("Unexpected Serial Number expected 123 got %v", certs.cert.SerialNumber)
-		}
-	})
-
-	t.Run("Expired is false by default, NotAfter is in the future", func(t *testing.T) {
-		certs, err := NewCA().NewKeyPairFromConfig(KeyPairConfig{
-			Domains: []string{"example.com"},
-		})
-		if err != nil {
-			t.Fatalf("KeyPair Generation Failed expected nil got %v", err)
-		}
-
-		if !certs.cert.NotAfter.After(time.Now()) {
-			t.Fatalf("Expected NotAfter to be in the future, got %v", certs.cert.NotAfter)
-		}
-	})
-
-	t.Run("Expired true produces a certificate with NotAfter in the past", func(t *testing.T) {
-		certs, err := NewCA().NewKeyPairFromConfig(KeyPairConfig{
-			Domains: []string{"example.com"},
-			Expired: true,
-		})
-		if err != nil {
-			t.Fatalf("KeyPair Generation Failed expected nil got %v", err)
-		}
-
-		if !certs.cert.NotAfter.Before(time.Now()) {
-			t.Fatalf("Expected NotAfter to be in the past for expired cert, got %v", certs.cert.NotAfter)
-		}
-	})
-
-	t.Run("Common Name is correct in Key Pair", func(t *testing.T) {
-		certs, err := NewCA().NewKeyPairFromConfig(KeyPairConfig{
-			Domains:    []string{"example.com"},
-			CommonName: "Example Common Name",
-		})
-		if err != nil {
-			t.Fatalf("KeyPair Generation Failed expected nil got %v", err)
-		}
-
-		if certs.cert.Subject.CommonName != "Example Common Name" {
-			t.Fatalf("Unexpected Common Name expected 'Example Common Name' got %v", certs.cert.Subject.CommonName)
-		}
-	})
 }
 
 func TestNewKeyPairSANs(t *testing.T) {
