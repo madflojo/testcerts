@@ -60,18 +60,12 @@ func TestCertsUsage(t *testing.T) {
 	})
 
 	t.Run("Write to File", func(t *testing.T) {
-		tempDir, err := os.MkdirTemp("", "")
-		if err != nil {
-			t.Fatalf("Error creating temporary directory: %s", err)
-		}
-		t.Cleanup(func() {
-			_ = os.RemoveAll(tempDir)
-		})
+		tempDir := t.TempDir()
 
 		certPath := filepath.Join(tempDir, "cert")
 		keyPath := filepath.Join(tempDir, "key")
 
-		err = ca.ToFile(certPath, keyPath)
+		err := ca.ToFile(certPath, keyPath)
 		if err != nil {
 			t.Fatalf("Error while generating certificates to files - %s", err)
 		}
@@ -114,24 +108,22 @@ func TestCertsUsage(t *testing.T) {
 	t.Run("Write to TempFile", func(t *testing.T) {
 		cert, key, err := ca.ToTempFile("")
 		if err != nil {
-			t.Errorf("Error generating tempfile - %s", err)
+			t.Fatalf("Error generating tempfile - %s", err)
 		}
+		t.Cleanup(func() {
+			_ = os.Remove(cert.Name())
+			_ = os.Remove(key.Name())
+		})
 
 		_, err = os.Stat(cert.Name())
 		if err != nil {
 			t.Errorf("File does not exist - %s", cert.Name())
 		}
-		t.Cleanup(func() {
-			_ = os.Remove(cert.Name())
-		})
 
 		_, err = os.Stat(key.Name())
 		if err != nil {
 			t.Errorf("File does not exist - %s", key.Name())
 		}
-		t.Cleanup(func() {
-			_ = os.Remove(key.Name())
-		})
 	})
 
 	t.Run("Nil CertificateAuthority Cert and CertPool do not panic", func(t *testing.T) {
@@ -145,19 +137,13 @@ func TestCertsUsage(t *testing.T) {
 	})
 
 	t.Run("Write Missing Data to File", func(t *testing.T) {
-		tempDir, err := os.MkdirTemp("", "")
-		if err != nil {
-			t.Fatalf("Error creating temporary directory: %s", err)
-		}
-		t.Cleanup(func() {
-			_ = os.RemoveAll(tempDir)
-		})
+		tempDir := t.TempDir()
 
 		certPath := filepath.Join(tempDir, "cert")
 		keyPath := filepath.Join(tempDir, "key")
 
 		var emptyCA *CertificateAuthority
-		err = emptyCA.ToFile(certPath, keyPath)
+		err := emptyCA.ToFile(certPath, keyPath)
 		if !errors.Is(err, ErrEmptyCertificateData) {
 			t.Fatalf("expected ErrEmptyCertificateData, got %v", err)
 		}
@@ -198,15 +184,9 @@ func TestCertsUsage(t *testing.T) {
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				tempDir, err := os.MkdirTemp("", "")
-				if err != nil {
-					t.Fatalf("Error creating temporary directory: %s", err)
-				}
-				t.Cleanup(func() {
-					_ = os.RemoveAll(tempDir)
-				})
+				tempDir := t.TempDir()
 
-				err = writePairToFiles(
+				err := writePairToFiles(
 					tc.certData,
 					filepath.Join(tempDir, "cert"),
 					tc.keyData,
@@ -283,7 +263,7 @@ func TestCertsUsage(t *testing.T) {
 		t.Run(fmt.Sprintf("Generate KeyPair with %d Domains", len(domains)), func(t *testing.T) {
 			kp, err := ca.NewKeyPair(domains...)
 			if err != nil {
-				t.Errorf("NewKeyPair() returned error when generating with domains: %s", err)
+				t.Fatalf("NewKeyPair() returned error when generating with domains: %s", err)
 			}
 
 			t.Run("Verify Cert", func(t *testing.T) {
@@ -299,20 +279,14 @@ func TestCertsUsage(t *testing.T) {
 			})
 
 			t.Run("Write to File", func(t *testing.T) {
-				tempDir, err := os.MkdirTemp("", "")
-				if err != nil {
-					t.Fatalf("Error creating temporary directory: %s", err)
-				}
-				t.Cleanup(func() {
-					_ = os.RemoveAll(tempDir)
-				})
+				tempDir := t.TempDir()
 
 				certPath := filepath.Join(tempDir, "cert")
 				keyPath := filepath.Join(tempDir, "key")
 
-				err = kp.ToFile(certPath, keyPath)
+				err := kp.ToFile(certPath, keyPath)
 				if err != nil {
-					t.Errorf("Error while generating certificates to files - %s", err)
+					t.Fatalf("Error while generating certificates to files - %s", err)
 				}
 
 				// Check if Cert file exists
@@ -351,41 +325,29 @@ func TestCertsUsage(t *testing.T) {
 			})
 
 			t.Run("Write to TempFile", func(t *testing.T) {
-				cert, key, err := kp.ToTempFile("")
+				cert, key, err := kp.ToTempFile(t.TempDir())
 				if err != nil {
-					t.Errorf("Error generating tempfile - %s", err)
+					t.Fatalf("Error generating tempfile - %s", err)
 				}
 
 				_, err = os.Stat(cert.Name())
 				if err != nil {
 					t.Errorf("File does not exist - %s", cert.Name())
 				}
-				t.Cleanup(func() {
-					_ = os.Remove(cert.Name())
-				})
 
 				_, err = os.Stat(key.Name())
 				if err != nil {
 					t.Errorf("File does not exist - %s", key.Name())
 				}
-				t.Cleanup(func() {
-					_ = os.Remove(key.Name())
-				})
 			})
 
 			t.Run("Remove Cert When Key Write Fails", func(t *testing.T) {
-				tempDir, err := os.MkdirTemp("", "")
-				if err != nil {
-					t.Fatalf("Error creating temporary directory: %s", err)
-				}
-				t.Cleanup(func() {
-					_ = os.RemoveAll(tempDir)
-				})
+				tempDir := t.TempDir()
 
 				certPath := filepath.Join(tempDir, "cert")
 				keyPath := filepath.Join(tempDir, "doesntexist", "key")
 
-				err = kp.ToFile(certPath, keyPath)
+				err := kp.ToFile(certPath, keyPath)
 				if err == nil {
 					t.Fatalf("expected key write error, got nil")
 				}
@@ -802,7 +764,7 @@ func TestFullFlow(t *testing.T) {
 			})
 
 			// Write Certs to Temp Files
-			certFile, keyFile, err := cert.ToTempFile("")
+			certFile, keyFile, err := cert.ToTempFile(t.TempDir())
 			if err != nil {
 				t.Fatalf("Error writing certs to temp files - %s", err)
 			}
@@ -817,12 +779,14 @@ func TestFullFlow(t *testing.T) {
 			baseTransport := &http.Transport{
 				TLSClientConfig: clientTLSConfig,
 			}
+			t.Cleanup(baseTransport.CloseIdleConnections)
 			baseTransport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 				var d net.Dialer
 				return d.DialContext(ctx, network, listener.Addr().String())
 			}
 			client := &http.Client{
 				Transport: baseTransport,
+				Timeout:   5 * time.Second,
 			}
 
 			// Make an HTTPS request
@@ -891,8 +855,17 @@ func ExampleNewCA() {
 		return
 	}
 
+	dir, err := os.MkdirTemp("", "testcerts-example-*")
+	if err != nil {
+		fmt.Printf("Error creating temporary directory - %s", err)
+		return
+	}
+	defer func() {
+		_ = os.RemoveAll(dir)
+	}()
+
 	// Write the certificates to a file
-	cert, key, err := certs.ToTempFile("")
+	cert, key, err := certs.ToTempFile(dir)
 	if err != nil {
 		fmt.Printf("Error writing certs to temp files - %s", err)
 		return
@@ -947,12 +920,14 @@ func ExampleNewCA() {
 	transport := &http.Transport{
 		TLSClientConfig: clientTLSConfig,
 	}
+	defer transport.CloseIdleConnections()
 	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, network, listener.Addr().String())
 	}
 	client := &http.Client{
 		Transport: transport,
+		Timeout:   5 * time.Second,
 	}
 
 	// Make an HTTPS request

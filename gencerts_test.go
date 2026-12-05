@@ -90,20 +90,14 @@ func TestGenerateCertsOutputKind(t *testing.T) {
 
 func TestGeneratingCertsToFile(t *testing.T) {
 	t.Run("Test the happy path", func(t *testing.T) {
-		tempDir, err := os.MkdirTemp("", "")
-		if err != nil {
-			t.Errorf("Error creating temporary directory: %s", err)
-		}
-		t.Cleanup(func() {
-			_ = os.RemoveAll(tempDir)
-		})
+		tempDir := t.TempDir()
 
 		certPath := filepath.Join(tempDir, "cert")
 		keyPath := filepath.Join(tempDir, "key")
 
-		err = GenerateCertsToFile(certPath, keyPath)
+		err := GenerateCertsToFile(certPath, keyPath)
 		if err != nil {
-			t.Errorf("Error while generating certificates to files - %s", err)
+			t.Fatalf("Error while generating certificates to files - %s", err)
 		}
 
 		// Check if Cert file exists
@@ -120,36 +114,24 @@ func TestGeneratingCertsToFile(t *testing.T) {
 	})
 
 	t.Run("Testing the unhappy path for cert files", func(t *testing.T) {
-		tempDir, err := os.MkdirTemp("", "")
-		if err != nil {
-			t.Errorf("Error creating temporary directory: %s", err)
-		}
-		t.Cleanup(func() {
-			_ = os.RemoveAll(tempDir)
-		})
+		tempDir := t.TempDir()
 
 		certPath := filepath.Join(tempDir, "doesntexist", "cert")
 		keyPath := filepath.Join(tempDir, "key")
 
-		err = GenerateCertsToFile(certPath, keyPath)
+		err := GenerateCertsToFile(certPath, keyPath)
 		if err == nil {
 			t.Errorf("Expected error when generating a certificate with a bad path got nil")
 		}
 	})
 
 	t.Run("Testing the unhappy path for key files", func(t *testing.T) {
-		tempDir, err := os.MkdirTemp("", "")
-		if err != nil {
-			t.Errorf("Error creating temporary directory: %s", err)
-		}
-		t.Cleanup(func() {
-			_ = os.RemoveAll(tempDir)
-		})
+		tempDir := t.TempDir()
 
 		certPath := filepath.Join(tempDir, "cert")
 		keyPath := filepath.Join(tempDir, "doesntexist", "key")
 
-		err = GenerateCertsToFile(certPath, keyPath)
+		err := GenerateCertsToFile(certPath, keyPath)
 		if err == nil {
 			t.Errorf("Expected error when generating a key with a bad path got nil")
 		}
@@ -160,18 +142,17 @@ func TestGeneratingCertsToFile(t *testing.T) {
 			// CAP_DAC_OVERRIDE can also bypass this in some rootless Linux containers.
 			t.Skip("running as root bypasses directory permission checks")
 		}
-		dir, err := os.MkdirTemp("", "permission-test")
-		if err != nil {
-			t.Errorf("Error creating temp directory - %s", err)
-		}
-		t.Cleanup(func() {
-			_ = os.RemoveAll(dir)
-		})
+		dir := t.TempDir()
 
+		t.Cleanup(func() {
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Errorf("Error restoring temporary directory permissions: %v", err)
+			}
+		})
 		// Change permissions of the temp directory so that it can't be written to
-		err = os.Chmod(dir, 0444)
+		err := os.Chmod(dir, 0444)
 		if err != nil {
-			t.Errorf("Error changing permissions of temp directory - %s", err)
+			t.Fatalf("Error changing permissions of temp directory - %s", err)
 		}
 
 		certPath := filepath.Join(dir, "cert")
@@ -186,9 +167,9 @@ func TestGeneratingCertsToFile(t *testing.T) {
 
 func TestGenerateCertsToTempFile(t *testing.T) {
 	t.Run("Test the happy path", func(t *testing.T) {
-		certFile, keyFile, err := GenerateCertsToTempFile("/tmp")
+		certFile, keyFile, err := GenerateCertsToTempFile(t.TempDir())
 		if err != nil {
-			t.Errorf("Error while generating certificates to temp files - %s", err)
+			t.Fatalf("Error while generating certificates to temp files - %s", err)
 		}
 
 		// Check if Cert file exists
@@ -196,18 +177,12 @@ func TestGenerateCertsToTempFile(t *testing.T) {
 		if err != nil {
 			t.Errorf("Error while generating certificates to temp files file error - %s", err)
 		}
-		t.Cleanup(func() {
-			_ = os.Remove(certFile)
-		})
 
 		// Check if Key file exists
 		_, err = os.Stat(keyFile)
 		if err != nil {
 			t.Errorf("Error while generating certificates to temp files file error - %s", err)
 		}
-		t.Cleanup(func() {
-			_ = os.Remove(keyFile)
-		})
 	})
 
 	t.Run("Testing the unhappy path when creating cert temp file", func(t *testing.T) {
@@ -222,18 +197,17 @@ func TestGenerateCertsToTempFile(t *testing.T) {
 			// CAP_DAC_OVERRIDE can also bypass this in some rootless Linux containers.
 			t.Skip("running as root bypasses directory permission checks")
 		}
-		dir, err := os.MkdirTemp("", "permission-test")
-		if err != nil {
-			t.Errorf("Error creating temp directory - %s", err)
-		}
-		t.Cleanup(func() {
-			_ = os.RemoveAll(dir)
-		})
+		dir := t.TempDir()
 
+		t.Cleanup(func() {
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Errorf("Error restoring temporary directory permissions: %v", err)
+			}
+		})
 		// Change permissions of the temp directory so that it can't be written to
-		err = os.Chmod(dir, 0444)
+		err := os.Chmod(dir, 0444)
 		if err != nil {
-			t.Errorf("Error changing permissions of temp directory - %s", err)
+			t.Fatalf("Error changing permissions of temp directory - %s", err)
 		}
 
 		_, _, err = GenerateCertsToTempFile(dir)
