@@ -1,218 +1,98 @@
 package testcerts
 
 import (
-	"crypto/x509"
-	"encoding/pem"
-	"os"
 	"path/filepath"
-	"runtime"
+	"reflect"
 	"testing"
 )
 
-func TestGeneratingCerts(t *testing.T) {
-	t.Run("No Domain", func(t *testing.T) {
-		cert, key, err := GenerateCerts()
-		if err != nil {
-			t.Errorf("Error while generating certificates - %s", err)
-		}
-
-		if len(cert) == 0 || len(key) == 0 {
-			t.Errorf("Cert %d or Key %d is empty", len(cert), len(key))
-		}
-	})
-
-	t.Run("With Domain", func(t *testing.T) {
-		cert, key, err := GenerateCerts("example.com")
-		if err != nil {
-			t.Errorf("Error while generating certificates - %s", err)
-		}
-
-		if len(cert) == 0 || len(key) == 0 {
-			t.Errorf("Cert %d or Key %d is empty", len(cert), len(key))
-		}
-	})
-
-	t.Run("With Many Domains", func(t *testing.T) {
-		cert, key, err := GenerateCerts("example.com", "example.org", "example.net")
-		if err != nil {
-			t.Errorf("Error while generating certificates - %s", err)
-		}
-
-		if len(cert) == 0 || len(key) == 0 {
-			t.Errorf("Cert %d or Key %d is empty", len(cert), len(key))
-		}
-	})
-}
-
-func TestGenerateCertsOutputKind(t *testing.T) {
-	parse := func(t *testing.T, certPEM []byte) *x509.Certificate {
-		t.Helper()
-		block, _ := pem.Decode(certPEM)
-		if block == nil {
-			t.Fatal("certificate is not valid PEM")
-		}
-		c, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			t.Fatalf("could not parse certificate - %s", err)
-		}
-		return c
-	}
-
-	t.Run("No Domain returns a CA certificate", func(t *testing.T) {
-		cert, _, err := GenerateCerts()
-		if err != nil {
-			t.Fatalf("Error while generating certificates - %s", err)
-		}
-		c := parse(t, cert)
-		if !c.IsCA {
-			t.Error("expected a CA certificate")
-		}
-		if len(c.DNSNames) != 0 || len(c.IPAddresses) != 0 {
-			t.Errorf("expected no SANs, got %v %v", c.DNSNames, c.IPAddresses)
-		}
-	})
-
-	t.Run("With Domains returns a leaf certificate with SANs", func(t *testing.T) {
-		domains := []string{"example.com", "example.org"}
-		cert, _, err := GenerateCerts(domains...)
-		if err != nil {
-			t.Fatalf("Error while generating certificates - %s", err)
-		}
-		c := parse(t, cert)
-		if c.IsCA {
-			t.Error("expected a leaf certificate, got a CA")
-		}
-		if len(c.DNSNames) != len(domains) || c.DNSNames[0] != domains[0] || c.DNSNames[1] != domains[1] {
-			t.Errorf("DNSNames = %v, want %v", c.DNSNames, domains)
-		}
-	})
-}
-
-func TestGeneratingCertsToFile(t *testing.T) {
-	t.Run("Test the happy path", func(t *testing.T) {
-		tempDir := t.TempDir()
-
-		certPath := filepath.Join(tempDir, "cert")
-		keyPath := filepath.Join(tempDir, "key")
-
-		err := GenerateCertsToFile(certPath, keyPath)
-		if err != nil {
-			t.Fatalf("Error while generating certificates to files - %s", err)
-		}
-
-		// Check if Cert file exists
-		_, err = os.Stat(certPath)
-		if err != nil {
-			t.Errorf("Error while generating certificates to files file error - %s", err)
-		}
-
-		// Check if Key file exists
-		_, err = os.Stat(keyPath)
-		if err != nil {
-			t.Errorf("Error while generating certificates to files file error - %s", err)
-		}
-	})
-
-	t.Run("Testing the unhappy path for cert files", func(t *testing.T) {
-		tempDir := t.TempDir()
-
-		certPath := filepath.Join(tempDir, "doesntexist", "cert")
-		keyPath := filepath.Join(tempDir, "key")
-
-		err := GenerateCertsToFile(certPath, keyPath)
-		if err == nil {
-			t.Errorf("Expected error when generating a certificate with a bad path got nil")
-		}
-	})
-
-	t.Run("Testing the unhappy path for key files", func(t *testing.T) {
-		tempDir := t.TempDir()
-
-		certPath := filepath.Join(tempDir, "cert")
-		keyPath := filepath.Join(tempDir, "doesntexist", "key")
-
-		err := GenerateCertsToFile(certPath, keyPath)
-		if err == nil {
-			t.Errorf("Expected error when generating a key with a bad path got nil")
-		}
-	})
-
-	t.Run("Testing the unhappy path for insufficient permissions", func(t *testing.T) {
-		if runtime.GOOS != "windows" && os.Geteuid() == 0 {
-			// CAP_DAC_OVERRIDE can also bypass this in some rootless Linux containers.
-			t.Skip("running as root bypasses directory permission checks")
-		}
-		dir := t.TempDir()
-
-		t.Cleanup(func() {
-			if err := os.Chmod(dir, 0700); err != nil {
-				t.Errorf("Error restoring temporary directory permissions: %v", err)
+func TestGenerateCerts(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		domains []string
+		wantCA  bool
+	}{
+		{name: "no domains returns CA", wantCA: true},
+		{name: "one domain returns leaf", domains: []string{"example.com"}},
+		{name: "multiple domains return leaf", domains: []string{"example.com", "example.org", "example.net"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			certPEM, keyPEM, err := GenerateCerts(tc.domains...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert := requireKeyPair(t, certPEM, keyPEM)
+			if cert.IsCA != tc.wantCA {
+				t.Errorf("IsCA = %v, want %v", cert.IsCA, tc.wantCA)
+			}
+			if !reflect.DeepEqual(cert.DNSNames, tc.domains) {
+				t.Errorf("DNSNames = %v, want %v", cert.DNSNames, tc.domains)
+			}
+			if len(cert.IPAddresses) != 0 {
+				t.Errorf("expected no IP SANs, got %v", cert.IPAddresses)
 			}
 		})
-		// Change permissions of the temp directory so that it can't be written to
-		err := os.Chmod(dir, 0444)
-		if err != nil {
-			t.Fatalf("Error changing permissions of temp directory - %s", err)
-		}
+	}
+}
 
-		certPath := filepath.Join(dir, "cert")
-		keyPath := filepath.Join(dir, "key")
-
-		err = GenerateCertsToFile(certPath, keyPath)
-		if err == nil {
-			t.Errorf("Expected error when generating certificate with insufficient permissions, got nil")
+func TestGenerateCertsToFile(t *testing.T) {
+	for _, tc := range []struct {
+		name, cert, key string
+		wantErr         bool
+	}{
+		{name: "valid paths", cert: "cert", key: "key"},
+		{name: "missing cert directory", cert: "missing/cert", key: "key", wantErr: true},
+		{name: "missing key directory", cert: "cert", key: "missing/key", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			certPath, keyPath := filepath.Join(dir, tc.cert), filepath.Join(dir, tc.key)
+			err := GenerateCertsToFile(certPath, keyPath)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected file write error")
+				}
+				assertDirectoryEmpty(t, dir)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, key := readPairFiles(t, certPath, keyPath)
+			if !requireKeyPair(t, cert, key).IsCA {
+				t.Error("expected a CA certificate")
+			}
+		})
+	}
+	t.Run("insufficient permissions", func(t *testing.T) {
+		dir := readOnlyTempDir(t)
+		if err := GenerateCertsToFile(filepath.Join(dir, "cert"), filepath.Join(dir, "key")); err == nil {
+			t.Fatal("expected permission error")
 		}
 	})
 }
 
 func TestGenerateCertsToTempFile(t *testing.T) {
-	t.Run("Test the happy path", func(t *testing.T) {
-		certFile, keyFile, err := GenerateCertsToTempFile(t.TempDir())
+	t.Run("valid directory", func(t *testing.T) {
+		certPath, keyPath, err := GenerateCertsToTempFile(t.TempDir())
 		if err != nil {
-			t.Fatalf("Error while generating certificates to temp files - %s", err)
+			t.Fatal(err)
 		}
-
-		// Check if Cert file exists
-		_, err = os.Stat(certFile)
-		if err != nil {
-			t.Errorf("Error while generating certificates to temp files file error - %s", err)
-		}
-
-		// Check if Key file exists
-		_, err = os.Stat(keyFile)
-		if err != nil {
-			t.Errorf("Error while generating certificates to temp files file error - %s", err)
+		cert, key := readPairFiles(t, certPath, keyPath)
+		if !requireKeyPair(t, cert, key).IsCA {
+			t.Error("expected a CA certificate")
 		}
 	})
-
-	t.Run("Testing the unhappy path when creating cert temp file", func(t *testing.T) {
-		_, _, err := GenerateCertsToTempFile("/doesnotexist")
-		if err == nil {
-			t.Errorf("Expected error when generating a certificate with a bad directory path got nil")
-		}
-	})
-
-	t.Run("Testing the unhappy path for insufficient permissions when creating temp file", func(t *testing.T) {
-		if runtime.GOOS != "windows" && os.Geteuid() == 0 {
-			// CAP_DAC_OVERRIDE can also bypass this in some rootless Linux containers.
-			t.Skip("running as root bypasses directory permission checks")
-		}
+	t.Run("missing directory", func(t *testing.T) {
 		dir := t.TempDir()
-
-		t.Cleanup(func() {
-			if err := os.Chmod(dir, 0700); err != nil {
-				t.Errorf("Error restoring temporary directory permissions: %v", err)
-			}
-		})
-		// Change permissions of the temp directory so that it can't be written to
-		err := os.Chmod(dir, 0444)
-		if err != nil {
-			t.Fatalf("Error changing permissions of temp directory - %s", err)
+		if _, _, err := GenerateCertsToTempFile(filepath.Join(dir, "missing")); err == nil {
+			t.Fatal("expected temporary file creation error")
 		}
-
-		_, _, err = GenerateCertsToTempFile(dir)
-		if err == nil {
-			t.Errorf("Expected error when generating a key with a bad directory path got nil")
+		assertDirectoryEmpty(t, dir)
+	})
+	t.Run("insufficient permissions", func(t *testing.T) {
+		if _, _, err := GenerateCertsToTempFile(readOnlyTempDir(t)); err == nil {
+			t.Fatal("expected permission error")
 		}
 	})
 }
