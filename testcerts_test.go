@@ -106,14 +106,16 @@ func TestCertsUsage(t *testing.T) {
 	})
 
 	t.Run("Write to TempFile", func(t *testing.T) {
+		dir := t.TempDir()
+		// Keep default-directory coverage while owning partial files on failure.
+		t.Setenv("TMPDIR", dir)
+		t.Setenv("TMP", dir)
+		t.Setenv("TEMP", dir)
+		t.Setenv("SystemTemp", dir)
 		cert, key, err := ca.ToTempFile("")
 		if err != nil {
 			t.Fatalf("Error generating tempfile - %s", err)
 		}
-		t.Cleanup(func() {
-			_ = os.Remove(cert.Name())
-			_ = os.Remove(key.Name())
-		})
 
 		_, err = os.Stat(cert.Name())
 		if err != nil {
