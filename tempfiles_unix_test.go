@@ -40,6 +40,13 @@ func checkPartialTempFileFailure(t *testing.T, dir string) {
 	t.Helper()
 	// Initialize cryptographic and runtime resources before exhausting descriptors.
 	NewCA()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := null.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var limit syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
 		t.Fatal(err)
