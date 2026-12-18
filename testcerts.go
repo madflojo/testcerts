@@ -277,7 +277,8 @@ func writePairToFiles(certData []byte, certFile string, keyData []byte, keyFile 
 }
 
 // writePairToTempFiles writes certData and keyData to newly created temporary files in dir,
-// returning the open file handles for the certificate and key respectively.
+// returning the closed file handles for the certificate and key respectively.
+// If creation, writing, or closing fails, it removes any temporary files it created.
 func writePairToTempFiles(certData, keyData []byte, dir string) (cfh *os.File, kfh *os.File, err error) {
 	if err = validateCertificateData(certData); err != nil {
 		return &os.File{}, &os.File{}, err
@@ -286,11 +287,27 @@ func writePairToTempFiles(certData, keyData []byte, dir string) (cfh *os.File, k
 		return &os.File{}, &os.File{}, err
 	}
 
+	var paths [2]string
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, path := range paths {
+			if path == "" {
+				continue
+			}
+			if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("unable to remove temporary file - %w", removeErr))
+			}
+		}
+	}()
+
 	// Write Certificate
 	cfh, err = os.CreateTemp(dir, "*.cert")
 	if err != nil {
 		return &os.File{}, &os.File{}, fmt.Errorf("could not create temporary file - %w", err)
 	}
+	paths[0] = cfh.Name()
 	defer func() {
 		if closeErr := cfh.Close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
@@ -306,6 +323,7 @@ func writePairToTempFiles(certData, keyData []byte, dir string) (cfh *os.File, k
 	if err != nil {
 		return cfh, &os.File{}, fmt.Errorf("unable to create key file - %w", err)
 	}
+	paths[1] = kfh.Name()
 	defer func() {
 		if closeErr := kfh.Close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
