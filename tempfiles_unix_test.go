@@ -5,6 +5,7 @@ package testcerts
 import (
 	"context"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"strings"
@@ -22,7 +23,12 @@ func TestGenerateCertsToTempFilePartialFailure(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGenerateCertsToTempFilePartialFailure$")
+	args := []string{"-test.run=^TestGenerateCertsToTempFilePartialFailure$"}
+	// Include the child process's execution in the parent test's coverage report.
+	if coverDir := flag.Lookup("test.gocoverdir"); coverDir != nil && coverDir.Value.String() != "" {
+		args = append(args, "-test.gocoverdir="+coverDir.Value.String())
+	}
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
 	cmd.WaitDelay = time.Second
 	cmd.Env = append(os.Environ(), childDirectory+"="+t.TempDir())
 	if output, err := cmd.CombinedOutput(); err != nil {
